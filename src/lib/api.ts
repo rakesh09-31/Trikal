@@ -1321,11 +1321,14 @@ function buildQuery(params: Record<string, string | number | boolean | undefined
   return qs ? `?${qs}` : "";
 }
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 15000;
+
 async function requestJson<T>(
   path: string,
   init?: RequestInit,
   accessToken?: string,
-  organizationId?: string
+  organizationId?: string,
+  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS
 ): Promise<T> {
   const url = `${env.apiBaseUrl}${path.startsWith("/") ? path : `/${path}`}`;
   const headers: Record<string, string> = {
@@ -1335,20 +1338,34 @@ async function requestJson<T>(
     ...(organizationId ? { "X-Organization-Id": organizationId } : {}),
   };
 
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+  const signal = init?.signal ?? controller.signal;
+
   let response: Response;
   try {
     response = await fetch(url, {
       ...init,
+      signal,
       headers: {
         ...headers,
         ...(init?.headers as Record<string, string> | undefined),
       },
     });
   } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new ApiError(
+        `Request timed out after ${Math.round(timeoutMs / 1000)}s while contacting ${url}. Please try again.`,
+        408,
+        "REQUEST_TIMEOUT"
+      );
+    }
     const detail = err instanceof Error ? err.message : "Network request failed";
     throw new ApiError(
       `Unable to reach backend at ${url} (${detail}). Ensure FastAPI is running and CORS allows this origin.`
     );
+  } finally {
+    window.clearTimeout(timeoutId);
   }
 
   if (!response.ok) {

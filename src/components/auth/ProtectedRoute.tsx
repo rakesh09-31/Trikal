@@ -13,15 +13,30 @@ export function ProtectedRoute({ requireOrganization = true }: ProtectedRoutePro
     profile,
     isAuthLoading,
     isProfileLoading,
+    profileError,
+    refreshProfile,
   } = useAuth();
   const location = useLocation();
 
-  if (isAuthLoading || (session && isProfileLoading && !profile)) {
-    return <AppLoadingScreen message="Verifying session & organization access..." />;
+  if (isAuthLoading) {
+    return <AppLoadingScreen message="Verifying authentication session..." />;
   }
 
   if (!isSupabaseConfigured || !session) {
     return <Navigate to="/login" state={{ from: location }} replace />;
+  }
+
+  if (!profile && isProfileLoading) {
+    return <AppLoadingScreen message="Loading organization workspace..." />;
+  }
+
+  if (!profile && profileError) {
+    return (
+      <AppLoadingScreen
+        error={profileError}
+        onRetry={() => void refreshProfile()}
+      />
+    );
   }
 
   if (requireOrganization && profile && profile.organizations.length === 0) {

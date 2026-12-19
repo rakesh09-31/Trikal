@@ -53,7 +53,23 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
-const INIT_TIMEOUT_MS = 10000;
+const SESSION_TIMEOUT_MS = 8000;
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(message)), timeoutMs);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
@@ -69,25 +85,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<MeResponse | null>(null);
   const [isProfileLoading, setIsProfileLoading] = useState<boolean>(false);
   const [profileError, setProfileError] = useState<string | null>(null);
-  const initCompletedRef = useRef(false);
+  const inFlightProfileRef = useRef<{ token: string; promise: Promise<MeResponse | null> } | null>(
+    null
+  );
+  const lastLoadedTokenRef = useRef<string | null>(null);
 
   const loadProfileForToken = useCallback(
-    async (accessToken: string): Promise<MeResponse | null> => {
+    async (accessToken: string, force = false): Promise<MeResponse | null> => {
+      if (!force && inFlightProfileRef.current?.token === accessToken) {
+        return inFlightProfileRef.current.promise;
+      }
+
       setIsProfileLoading(true);
       setProfileError(null);
-      try {
-        const me = await apiClient.getMe(accessToken);
-        setProfile(me);
-        return me;
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : "Failed to load user profile.";
-        setProfileError(message);
-        setProfile(null);
-        return null;
-      } finally {
-        setIsProfileLoading(false);
-      }
+
+      const promise = (async () => {
+        try {
+          const me = await apiClient.getMe(accessToken);
+          lastLoadedTokenRef.current = accessToken;
+          setProfile(me);
+          return me;
+        } catch (err) {
+          const message =
+            err instanceof Error ? err.message : "Failed to load user profile from backend.";
+          setProfileError(message);
+          setProfile(null);
+          return null;
+        } finally {
+          if (inFlightProfileRef.current?.token === accessToken) {
+            inFlightProfileRef.current = null;
+          }
+          setIsProfileLoading(false);
+        }
+      })();
+
+      inFlightProfileRef.current = { token: accessToken, promise };
+      return promise;
     },
     []
   );
@@ -100,22 +133,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     let mounted = true;
-    initCompletedRef.current = false;
     setInitError(null);
     setIsAppInitializing(true);
+    setIsAuthLoading(true);
     setInitStatusMessage("Restoring session...");
 
-    const timeoutId = window.setTimeout(() => {
-      if (!mounted || initCompletedRef.current) return;
-      setInitError(
-        "Initialization timed out while checking your session or backend connection. Please try again."
-      );
-      setIsAuthLoading(false);
-    }, INIT_TIMEOUT_MS);
-
-    void supabase.auth
-      .getSession()
-      .then(async ({ data, error }) => {
+    void withTimeout(
+      supabase.auth.getSession(),
+      SESSION_TIMEOUT_MS,
+      "Session check timed out while contacting Supabase Auth. Please check your connection and try again."
+    )
+      .then(({ data, error }) => {
         if (!mounted) return;
         if (error) {
           setProfileError(error.message);
@@ -123,20 +151,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const activeSession = data.session ?? null;
         setSession(activeSession);
         setIsAuthLoading(false);
+        setIsAppInitializing(false);
 
         if (activeSession?.access_token) {
           setInitStatusMessage("Loading organization workspace...");
-          await loadProfileForToken(activeSession.access_token);
+          void loadProfileForToken(activeSession.access_token);
         }
-
-        if (!mounted) return;
-        initCompletedRef.current = true;
-        window.clearTimeout(timeoutId);
-        setIsAppInitializing(false);
       })
       .catch((err) => {
         if (!mounted) return;
-        window.clearTimeout(timeoutId);
         setIsAuthLoading(false);
         setInitError(
           err instanceof Error ? err.message : "Failed to initialize authentication."
@@ -145,13 +168,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!mounted) return;
       setSession(nextSession);
       setIsAuthLoading(false);
+      setIsAppInitializing(false);
+      setInitError(null);
+
       if (nextSession?.access_token) {
+        // Avoid duplicate /api/v1/me call when INITIAL_SESSION fires alongside getSession()
+        if (
+          event === "INITIAL_SESSION" &&
+          (inFlightProfileRef.current?.token === nextSession.access_token ||
+            lastLoadedTokenRef.current === nextSession.access_token)
+        ) {
+          return;
+        }
         void loadProfileForToken(nextSession.access_token);
       } else {
+        lastLoadedTokenRef.current = null;
+        inFlightProfileRef.current = null;
         setProfile(null);
         setProfileError(null);
         queryClient.clear();
@@ -160,7 +196,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return () => {
       mounted = false;
-      window.clearTimeout(timeoutId);
       subscription.unsubscribe();
     };
   }, [initAttempt, loadProfileForToken, queryClient]);
@@ -263,7 +298,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshProfile = useCallback(async () => {
     if (!session?.access_token) return null;
-    return loadProfileForToken(session.access_token);
+    return loadProfileForToken(session.access_token, true);
   }, [loadProfileForToken, session?.access_token]);
 
   const bootstrapOrganization = useCallback(
@@ -272,7 +307,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw new Error("You must be signed in to create an organization.");
       }
       await apiClient.bootstrapOrganization(session.access_token, payload);
-      await loadProfileForToken(session.access_token);
+      await loadProfileForToken(session.access_token, true);
     },
     [loadProfileForToken, session?.access_token]
   );
