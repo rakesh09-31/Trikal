@@ -5,6 +5,7 @@ import { AppLoadingScreen } from "@/components/auth/AppLoadingScreen";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { AppShell } from "@/components/layout/AppShell";
 import { AiIntelligencePage } from "@/pages/AiIntelligencePage";
+import { AdminMarketplacePage } from "@/pages/AdminMarketplacePage";
 import { AuthCallbackPage } from "@/pages/AuthCallbackPage";
 import { BuyersPage } from "@/pages/BuyersPage";
 import { CartCheckoutPage } from "@/pages/CartCheckoutPage";
@@ -87,6 +88,8 @@ function AppRouter() {
             <Route path="/network" element={<IndustryNetworkPage />} />
             <Route path="/organization/profile" element={<OrganizationProfilePage />} />
             <Route path="/organization/team" element={<TeamRolesPage />} />
+            <Route path="/admin/marketplace" element={<AdminMarketplacePage />} />
+            <Route path="/admin/marketplace" element={<AdminMarketplacePage />} />
             <Route path="/products" element={<ProductsPage />} />
             <Route path="/services" element={<ServicesPage />} />
             <Route path="/inventory" element={<InventoryPage />} />

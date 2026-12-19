@@ -16,6 +16,7 @@ export interface UserProfile {
   id: string;
   email: string | null;
   full_name: string | null;
+  is_platform_admin?: boolean;
 }
 
 export interface OrganizationMembership {
@@ -1184,16 +1185,70 @@ export interface MarketplaceProduct {
   id: string;
   organization_id: string;
   seller_name: string;
+  category_name?: string;
   name: string;
   description?: string | null;
   industry?: string | null;
   material_type?: string | null;
+  specifications?: Record<string, unknown>;
   price?: number | null;
   currency: string;
   available_quantity: number;
+  minimum_order_quantity?: number;
+  lead_time_days?: number | null;
   unit: string;
   purchase_method: "direct_purchase" | "rfq" | "both";
   image_urls?: string[];
+  is_demo?: boolean;
+}
+
+export interface AdminMarketplaceAnalytics {
+  total_companies: number;
+  active_companies: number;
+  demo_companies: number;
+  total_products: number;
+  total_active_products: number;
+  products_by_category: Array<{ category: string; count: number }>;
+  total_demo_orders: number;
+  total_rfqs: number;
+  recently_added_products: Array<{
+    id: string;
+    name: string;
+    company_name: string;
+    category: string;
+    price: number | null;
+    status: string;
+    created_at: string;
+  }>;
+}
+
+export interface AdminMarketplaceProduct extends MarketplaceProduct {
+  sku: string;
+  status: "draft" | "published" | "unpublished" | "archived";
+  company_name: string;
+  company_active: boolean;
+  tax_rate: number;
+  created_at: string;
+}
+
+export interface AdminMarketplaceCompany {
+  id: string;
+  name: string;
+  username?: string | null;
+  gstin?: string | null;
+  is_demo: boolean;
+  is_active: boolean;
+  industry: string;
+  verification_status: string;
+  city?: string | null;
+  state?: string | null;
+  contact_email?: string | null;
+  contact_phone?: string | null;
+  logo_url?: string | null;
+  product_count: number;
+  active_product_count: number;
+  order_activity_count: number;
+  created_at: string;
 }
 
 export interface CartItem {
@@ -1316,6 +1371,20 @@ async function requestJson<T>(
 
 export const apiClient = {
   getHealth: () => requestJson<HealthResponse>("/health"),
+  adminCheck: (accessToken: string) =>
+    requestJson<{ is_admin: boolean; email: string | null }>("/admin/check", undefined, accessToken),
+  adminDashboard: (accessToken: string) =>
+    requestJson<Record<string, any>>("/admin/dashboard", undefined, accessToken),
+  adminCompanies: (accessToken: string, search = "", industry = "") =>
+    requestJson<any[]>(`/admin/companies${buildQuery({ search: search || undefined, industry: industry || undefined })}`, undefined, accessToken),
+  adminProducts: (accessToken: string, search = "", industry = "", company = "") =>
+    requestJson<any[]>(`/admin/products${buildQuery({ search: search || undefined, industry: industry || undefined, company: company || undefined })}`, undefined, accessToken),
+  adminUpdateCompany: (accessToken: string, organizationId: string, payload: Record<string, unknown>) =>
+    requestJson<any>(`/admin/companies/${organizationId}`, { method: "PATCH", body: JSON.stringify(payload) }, accessToken),
+  adminUpdateProduct: (accessToken: string, productId: string, payload: Record<string, unknown>) =>
+    requestJson<any>(`/admin/products/${productId}`, { method: "PATCH", body: JSON.stringify(payload) }, accessToken),
+  adminArchiveProduct: (accessToken: string, productId: string) =>
+    requestJson<any>(`/admin/products/${productId}`, { method: "DELETE" }, accessToken),
   getMe: (accessToken: string, organizationId?: string) =>
     requestJson<MeResponse>("/me", undefined, accessToken, organizationId),
   bootstrapOrganization: (
@@ -2215,4 +2284,58 @@ export const apiClient = {
       accessToken,
       organizationId
     ),
+
+  // Platform Admin Marketplace
+  getAdminMarketplaceAnalytics: (token: string) =>
+    requestJson<AdminMarketplaceAnalytics>("/admin/marketplace/analytics", undefined, token),
+  listAdminMarketplaceProducts: (
+    token: string,
+    params?: { search?: string; category?: string; organization_id?: string; status?: string }
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.search) qs.set("search", params.search);
+    if (params?.category) qs.set("category", params.category);
+    if (params?.organization_id) qs.set("organization_id", params.organization_id);
+    if (params?.status) qs.set("status", params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<AdminMarketplaceProduct[]>(`/admin/marketplace/products${suffix}`, undefined, token);
+  },
+  createAdminMarketplaceProduct: (token: string, body: Record<string, unknown>) =>
+    requestJson<AdminMarketplaceProduct>("/admin/marketplace/products", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }, token),
+  updateAdminMarketplaceProduct: (token: string, productId: string, body: Record<string, unknown>) =>
+    requestJson<AdminMarketplaceProduct>(`/admin/marketplace/products/${productId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }, token),
+  deleteAdminMarketplaceProduct: (token: string, productId: string) =>
+    requestJson<{ id: string; result: string }>(`/admin/marketplace/products/${productId}`, {
+      method: "DELETE",
+    }, token),
+  uploadAdminProductImage: async (token: string, file: File): Promise<{ path: string; public_url: string }> => {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await fetch(`${env.apiBaseUrl}/admin/marketplace/upload-image`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: formData,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error?.message || "Image upload failed");
+    return data as { path: string; public_url: string };
+  },
+  listAdminMarketplaceCompanies: (token: string, params?: { industry?: string; search?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.industry) qs.set("industry", params.industry);
+    if (params?.search) qs.set("search", params.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<AdminMarketplaceCompany[]>(`/admin/marketplace/companies${suffix}`, undefined, token);
+  },
+  updateAdminCompanyStatus: (token: string, organizationId: string, is_active: boolean, reason?: string) =>
+    requestJson<{ id: string; is_active: boolean }>(`/admin/marketplace/companies/${organizationId}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ is_active, reason }),
+    }, token),
 };
