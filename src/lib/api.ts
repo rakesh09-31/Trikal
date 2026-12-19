@@ -1184,13 +1184,24 @@ export interface PassportSnapshot {
 export interface MarketplaceProduct {
   id: string;
   organization_id: string;
+  sku?: string;
   seller_name: string;
+  seller_city?: string | null;
+  seller_state?: string | null;
+  seller_location?: string | null;
+  seller_verification_status?: string | null;
+  seller_logo_url?: string | null;
+  seller_gstin?: string | null;
+  brand?: string | null;
+  manufacturer?: string | null;
   category_name?: string;
   name: string;
   description?: string | null;
   industry?: string | null;
   material_type?: string | null;
   specifications?: Record<string, unknown>;
+  delivery_locations?: string[];
+  tax_rate?: number;
   price?: number | null;
   currency: string;
   available_quantity: number;
@@ -2269,7 +2280,17 @@ export const apiClient = {
   // Marketplace & E-Commerce
   listMarketplaceProducts: (
     accessToken: string,
-    params: { search?: string; industry?: string; purchase_method?: string; sort?: string } = {},
+    params: {
+      search?: string;
+      industry?: string;
+      purchase_method?: string;
+      sort?: string;
+      brand?: string;
+      location?: string;
+      in_stock?: boolean;
+      min_price?: number;
+      max_price?: number;
+    } = {},
     organizationId?: string
   ) =>
     requestJson<MarketplaceProduct[]>(`/marketplace/products${buildQuery(params)}`, undefined, accessToken, organizationId),

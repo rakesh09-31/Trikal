@@ -28,10 +28,26 @@ def list_marketplace_products(
     industry: str | None = Query(default=None),
     purchase_method: str | None = Query(default=None),
     sort: str = Query(default="newest"),
+    brand: str | None = Query(default=None),
+    location: str | None = Query(default=None),
+    in_stock: bool | None = Query(default=None),
+    min_price: float | None = Query(default=None),
+    max_price: float | None = Query(default=None),
     membership: OrganizationMembership = Depends(require_org_membership),
     supabase: Client = Depends(get_supabase_admin),
 ) -> list[dict]:
-    return MarketplaceService(supabase).list_marketplace_products(membership.organization_id, search, industry, purchase_method, sort)
+    return MarketplaceService(supabase).list_marketplace_products(
+        membership.organization_id,
+        search,
+        industry,
+        purchase_method,
+        sort,
+        brand=brand,
+        location=location,
+        in_stock=in_stock,
+        min_price=min_price,
+        max_price=max_price,
+    )
 
 
 @router.get("/marketplace/cart")

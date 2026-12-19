@@ -51,6 +51,48 @@ class MarketplaceService:
             mapping[str(p["organization_id"])] = str(p["company_name"])
         return mapping
 
+    def _org_profiles(self) -> dict[str, dict[str, Any]]:
+        mapping: dict[str, dict[str, Any]] = {}
+        orgs = self._supabase.table("organizations").select("id, name, gstin, is_active, is_demo").execute().data or []
+        for o in orgs:
+            oid = str(o["id"])
+            mapping[oid] = {
+                "name": str(o["name"]),
+                "gstin": o.get("gstin"),
+                "is_active": o.get("is_active", True) is not False,
+                "is_demo": bool(o.get("is_demo")),
+                "city": None,
+                "state": None,
+                "location": None,
+                "verification_status": "demo" if o.get("is_demo") else "unverified",
+                "logo_url": None,
+            }
+        profs = (
+            self._supabase.table("business_profiles")
+            .select("organization_id, company_name, city, state, verification_status, logo_url, gstin, is_demo")
+            .execute()
+            .data
+            or []
+        )
+        for p in profs:
+            oid = str(p["organization_id"])
+            city = p.get("city")
+            state = p.get("state")
+            loc = ", ".join(x for x in [city, state] if x) or None
+            base = mapping.get(oid, {})
+            mapping[oid] = {
+                **base,
+                "name": str(p.get("company_name") or base.get("name") or "Supplier"),
+                "city": city,
+                "state": state,
+                "location": loc,
+                "verification_status": str(p.get("verification_status") or base.get("verification_status") or "unverified"),
+                "logo_url": p.get("logo_url"),
+                "gstin": p.get("gstin") or base.get("gstin"),
+                "is_demo": bool(p.get("is_demo") or base.get("is_demo")),
+            }
+        return mapping
+
     # ---------- Public Marketplace Discovery (excludes own products) ----------
     def list_marketplace_products(
         self,
@@ -59,12 +101,14 @@ class MarketplaceService:
         industry: str | None = None,
         purchase_method: str | None = None,
         sort: str = "newest",
+        brand: str | None = None,
+        location: str | None = None,
+        in_stock: bool | None = None,
+        min_price: float | None = None,
+        max_price: float | None = None,
     ) -> list[dict[str, Any]]:
         rows = self._supabase.table("products").select("*").execute().data or []
-        names = self._org_names()
-        orgs_data = self._supabase.table("organizations").select("id, is_active, is_demo").execute().data or []
-        active_orgs = {str(o["id"]) for o in orgs_data if o.get("is_active", True) is not False}
-        demo_orgs = {str(o["id"]) for o in orgs_data if o.get("is_demo")}
+        profiles = self._org_profiles()
         cats_data = self._supabase.table("product_categories").select("id, name").execute().data or []
         cat_names = {str(c["id"]): str(c["name"]) for c in cats_data}
 
@@ -74,27 +118,51 @@ class MarketplaceService:
             for r in rows
             if str(r.get("status")) == "published"
             and str(r.get("organization_id")) != org_id
-            and (not active_orgs or str(r.get("organization_id")) in active_orgs)
+            and profiles.get(str(r.get("organization_id")), {}).get("is_active", True) is not False
         ]
         if industry:
+            ind_l = industry.strip().lower()
             items = [
                 r
                 for r in items
-                if str(r.get("industry") or "").lower() == industry.lower()
-                or cat_names.get(str(r.get("category_id") or ""), "").lower() == industry.lower()
+                if str(r.get("industry") or "").lower() == ind_l
+                or cat_names.get(str(r.get("category_id") or ""), "").lower() == ind_l
             ]
         if purchase_method:
             items = [r for r in items if str(r.get("purchase_method") or "both") in {purchase_method, "both"}]
+        if brand:
+            b_l = brand.strip().lower()
+            items = [
+                r
+                for r in items
+                if b_l in str(r.get("brand") or "").lower()
+                or b_l in str(r.get("manufacturer") or "").lower()
+            ]
+        if location:
+            loc_l = location.strip().lower()
+            items = [
+                r
+                for r in items
+                if loc_l in str(profiles.get(str(r.get("organization_id")), {}).get("location") or "").lower()
+            ]
+        if in_stock is True:
+            items = [r for r in items if float(r.get("available_quantity") or 0) > 0]
+        if min_price is not None:
+            items = [r for r in items if r.get("price") is not None and float(r.get("price")) >= min_price]
+        if max_price is not None:
+            items = [r for r in items if r.get("price") is not None and float(r.get("price")) <= max_price]
         if search:
             q = search.strip().lower()
             items = [
                 r
                 for r in items
                 if q in str(r.get("name") or "").lower()
+                or q in str(r.get("sku") or "").lower()
+                or q in str(r.get("brand") or "").lower()
                 or q in str(r.get("description") or "").lower()
                 or q in str(r.get("material_type") or "").lower()
                 or q in cat_names.get(str(r.get("category_id") or ""), "").lower()
-                or q in names.get(str(r.get("organization_id")), "").lower()
+                or q in str(profiles.get(str(r.get("organization_id")), {}).get("name") or "").lower()
             ]
 
         if sort == "price_asc":
@@ -106,16 +174,26 @@ class MarketplaceService:
         else:
             items.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
 
-        return [
-            {
-                **r,
-                "purchase_method": str(r.get("purchase_method") or "both"),
-                "category_name": cat_names.get(str(r.get("category_id") or "")) or r.get("industry") or "Industrial",
-                "seller_name": names.get(str(r["organization_id"]), "Supplier"),
-                "is_demo": bool(r.get("is_demo") or str(r["organization_id"]) in demo_orgs),
-            }
-            for r in items
-        ]
+        enriched: list[dict[str, Any]] = []
+        for r in items:
+            oid = str(r["organization_id"])
+            prof = profiles.get(oid, {})
+            enriched.append(
+                {
+                    **r,
+                    "purchase_method": str(r.get("purchase_method") or "both"),
+                    "category_name": cat_names.get(str(r.get("category_id") or "")) or r.get("industry") or "Industrial",
+                    "seller_name": prof.get("name") or "Supplier",
+                    "seller_city": prof.get("city"),
+                    "seller_state": prof.get("state"),
+                    "seller_location": prof.get("location"),
+                    "seller_verification_status": prof.get("verification_status") or "unverified",
+                    "seller_logo_url": prof.get("logo_url"),
+                    "seller_gstin": prof.get("gstin"),
+                    "is_demo": bool(r.get("is_demo") or prof.get("is_demo")),
+                }
+            )
+        return enriched
 
     # ---------- Shopping Cart ----------
     def _ensure_cart(self, org_id: str) -> dict[str, Any]:
