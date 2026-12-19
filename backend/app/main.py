@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.v1.ai_intelligence import router as ai_intelligence_router
@@ -78,8 +78,8 @@ def create_app() -> FastAPI:
         title=settings.APP_NAME,
         version="0.1.0",
         description="Intelligent Transaction Evidence & Receivables Platform API",
-        docs_url=f"{settings.API_V1_PREFIX}/docs",
-        openapi_url=f"{settings.API_V1_PREFIX}/openapi.json",
+        docs_url="/docs",
+        openapi_url="/openapi.json",
         lifespan=lifespan,
     )
 
@@ -137,6 +137,27 @@ def create_app() -> FastAPI:
                 message="An unexpected internal error occurred.",
             ),
         )
+
+    @application.get("/", include_in_schema=False)
+    def root() -> dict:
+        return {
+            "application": settings.APP_NAME,
+            "status": "ok",
+            "version": "0.1.0",
+            "environment": settings.APP_ENV,
+            "api_prefix": settings.API_V1_PREFIX,
+            "health": f"{settings.API_V1_PREFIX}/health",
+            "docs": "/docs",
+            "openapi": "/openapi.json",
+        }
+
+    @application.get(f"{settings.API_V1_PREFIX}/docs", include_in_schema=False)
+    def v1_docs_redirect() -> RedirectResponse:
+        return RedirectResponse(url="/docs")
+
+    @application.get(f"{settings.API_V1_PREFIX}/openapi.json", include_in_schema=False)
+    def v1_openapi_redirect() -> RedirectResponse:
+        return RedirectResponse(url="/openapi.json")
 
     application.include_router(health_router, prefix=settings.API_V1_PREFIX)
     application.include_router(auth_router, prefix=settings.API_V1_PREFIX)

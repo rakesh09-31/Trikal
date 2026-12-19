@@ -42,6 +42,30 @@ class Settings(BaseSettings):
 
     TESSERACT_CMD: str = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
 
+    @field_validator(
+        "APP_NAME",
+        "APP_ENV",
+        "API_V1_PREFIX",
+        "LOG_LEVEL",
+        "CORS_ORIGINS",
+        "SUPABASE_URL",
+        "SUPABASE_ANON_KEY",
+        "SUPABASE_SERVICE_ROLE_KEY",
+        "SUPABASE_JWT_SECRET",
+        "SUPABASE_STORAGE_BUCKET",
+        "PLATFORM_ADMIN_EMAILS",
+        "GEMINI_API_KEY",
+        "GEMINI_MODEL",
+        "TESSERACT_CMD",
+        mode="before",
+    )
+    @classmethod
+    def strip_env_whitespace(cls, value: object) -> object:
+        """Strip accidental leading/trailing tabs, spaces, or newlines from env vars."""
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
     @field_validator("API_V1_PREFIX")
     @classmethod
     def normalize_api_prefix(cls, value: str) -> str:
@@ -53,8 +77,8 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> list[str]:
-        """Parse comma-separated CORS origins into a clean list."""
-        return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+        """Parse comma-separated CORS origins into a clean list without trailing slashes."""
+        return [origin.strip().rstrip("/") for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
 
     @property
     def is_supabase_configured(self) -> bool:
