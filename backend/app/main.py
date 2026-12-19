@@ -83,14 +83,6 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    application.add_middleware(
-        CORSMiddleware,
-        allow_origins=settings.cors_origins_list,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
-
     @application.middleware("http")
     async def security_and_correlation_middleware(request: Request, call_next):
         req_id = request.headers.get("X-Request-Id") or str(uuid.uuid4())
@@ -184,6 +176,17 @@ def create_app() -> FastAPI:
     application.include_router(marketplace_router, prefix=settings.API_V1_PREFIX)
     application.include_router(admin_router, prefix=settings.API_V1_PREFIX)
     application.include_router(admin_marketplace_router, prefix=settings.API_V1_PREFIX)
+
+    # Register CORSMiddleware last so it is the outermost middleware and attaches
+    # CORS headers even on error responses and preflight OPTIONS requests.
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins_list,
+        allow_origin_regex=r"^https://trikal(-[a-z0-9-]+)?\.vercel\.app$",
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     return application
 
 
